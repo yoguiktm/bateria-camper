@@ -7,6 +7,7 @@ const errorBox = document.querySelector("#error");
 const refreshButton = document.querySelector("#refresh");
 let activeConfig = null;
 let refreshTimer = null;
+let historyLoadedFor = "";
 
 function readForm() {
   return {
@@ -59,6 +60,10 @@ async function fetchBattery(config) {
   if (!Array.isArray(rows) || rows.length === 0) throw new Error("El feed todavía no tiene lecturas.");
 
   const record = rows[0];
+  return { data: parseBatteryRecord(record), createdAt: record.created_at };
+}
+
+function parseBatteryRecord(record) {
   let data = record.value;
   if (typeof data === "string") {
     try { data = JSON.parse(data); }
@@ -70,7 +75,7 @@ async function fetchBattery(config) {
   if (!data || typeof data !== "object" || !("soc" in data) || !("current" in data)) {
     throw new Error("El feed no contiene las lecturas esperadas. Comprueba que sea estado-bateria.");
   }
-  return { data, createdAt: record.created_at };
+  return data;
 }
 
 function formatTime(value) {
@@ -115,6 +120,7 @@ function renderBattery(data, createdAt) {
   setReading("capacity-remaining", data.capacity_remaining, 1, createdAt);
   document.querySelector("#capacity-nominal").textContent = numberValue(data.capacity_nominal, 0);
   setReading("power", data.power, 1, createdAt);
+  renderEstimate(data);
   document.querySelector("#cycles").textContent = numberValue(data.cycles, 0);
 
   setState("online-state", "online-dot", data.online);
@@ -139,6 +145,117 @@ function renderBattery(data, createdAt) {
   setStatus(fresh ? "Conectada" : "Lectura antigua", fresh ? "good" : "bad");
   document.querySelector("#updated").textContent = `Comprobado a las ${new Date().toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}`;
 }
+
+function formatDuration(hours) {
+  const totalMinutes = Math.max(1, Math.round(hours * 60));
+  const days = Math.floor(totalMinutes / 1440);
+  const remainingHours = Math.floor((totalMinutes % 1440) / 60);
+  const minutes = totalMinutes % 60;
+  if (days) return `${days} d ${remainingHours} h`;
+  if (remainingHours) return `${remainingHours} h ${minutes} min`;
+  return `${minutes} min`;
+}
+
+function renderEstimate(data) {
+  const title = document.querySelector("#eta-title");
+  const value = document.querySelector("#eta-value");
+  const note = document.querySelector("#eta-note");
+  const current = Number(data.current);
+  const remaining = Number(data.capacity_remaining);
+  const nominal = Number(data.capacity_nominal);
+  if (![current, remaining, nominal].every(Number.isFinite)) {
+    title.textContent = "Tiempo estimado";
+    value.textContent = "Sin datos suficientes";
+    note.textContent = "Se necesitan corriente y capacidad de batería.";
+  } else if (Math.abs(current) < 0.15) {
+    title.textContent = "Tiempo estimado";
+    value.textContent = "Batería en reposo";
+    note.textContent = "No hay corriente suficiente para calcular una estimación.";
+  } else if (current < 0) {
+    title.textContent = "Autonomía estimada hasta vacía";
+    value.textContent = formatDuration(Math.max(0, remaining) / Math.abs(current));
+    note.textContent = "Aproximación al ritmo de descarga actual; el consumo puede cambiar.";
+  } else {
+    title.textContent = "Tiempo estimado hasta completa";
+    value.textContent = formatDuration(Math.max(0, nominal - remaining) / current);
+    note.textContent = "Aproximación al ritmo de carga actual; la carga puede ralentizarse al final.";
+  }
+}
+
+function historyUrl(config, start, end) {
+  const username = encodeURIComponent(config.username);
+  const feed = encodeURIComponent(config.feed);
+  const query = new URLSearchParams({ start_time: start.toISOString(), end_time: end.toISOString(), limit: "50" });
+  return `https://io.adafruit.com/api/v2/${username}/feeds/${feed}/data?${query}`;
+}
+
+async function fetchHistoryDay(config, daysAgo, now) {
+  const target = new Date(now);
+  target.setDate(target.getDate() - daysAgo);
+  const start = new Date(target.getTime() - 3 * 60_000);
+  const end = new Date(target.getTime() + 3 * 60_000);
+  const response = await fetch(historyUrl(config, start, end), {
+    headers: { "X-AIO-Key": config.key, Accept: "application/json" }, cache: "no-store",
+  });
+  if (!response.ok) throw new Error(`Adafruit respondió con el error ${response.status}.`);
+  const rows = await response.json();
+  if (!Array.isArray(rows) || !rows.length) return null;
+  const nearest = rows
+    .map((row) => ({ row, distance: Math.abs(new Date(row.created_at).getTime() - target.getTime()) }))
+    .filter((entry) => Number.isFinite(entry.distance))
+    .sort((a, b) => a.distance - b.distance)[0];
+  if (!nearest || nearest.distance > 3 * 60_000) return null;
+  const data = parseBatteryRecord(nearest.row);
+  const soc = Number(data.soc);
+  return Number.isFinite(soc) ? { soc, createdAt: nearest.row.created_at } : null;
+}
+
+async function loadSocHistory() {
+  if (!activeConfig) return;
+  const key = `${activeConfig.username}/${activeConfig.feed}`;
+  if (historyLoadedFor === key) return;
+  historyLoadedFor = key;
+  const status = document.querySelector("#history-status");
+  const list = document.querySelector("#history-list");
+  status.textContent = "Buscando lecturas de los últimos 29 días…";
+  list.hidden = true;
+  list.replaceChildren();
+  try {
+    const now = new Date();
+    const results = new Array(29);
+    let next = 0;
+    const workers = Array.from({ length: 4 }, async () => {
+      while (next < 29) {
+        const index = next++;
+        try { results[index] = await fetchHistoryDay(activeConfig, index + 1, now); }
+        catch { results[index] = null; }
+      }
+    });
+    await Promise.all(workers);
+    results.forEach((reading, index) => {
+      const day = new Date(now);
+      day.setDate(day.getDate() - index - 1);
+      const item = document.createElement("li");
+      const dateLabel = day.toLocaleDateString("es-ES", { weekday: "short", day: "numeric", month: "short" });
+      if (reading) {
+        const timeLabel = new Date(reading.createdAt).toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" });
+        item.innerHTML = `<span>${dateLabel} · ${timeLabel}</span><strong>${numberValue(reading.soc, 0)} %</strong>`;
+      } else {
+        item.innerHTML = `<span>${dateLabel}</span><strong class="history-missing">Sin lectura</strong>`;
+      }
+      list.append(item);
+    });
+    list.hidden = false;
+    status.textContent = "Porcentaje más cercano a esta hora en cada día.";
+  } catch (error) {
+    historyLoadedFor = "";
+    status.textContent = error.message || "No se pudo cargar el historial.";
+  }
+}
+
+document.querySelector("#soc-history").addEventListener("toggle", (event) => {
+  if (event.currentTarget.open) loadSocHistory();
+});
 
 async function refreshReadings() {
   if (!activeConfig) return;

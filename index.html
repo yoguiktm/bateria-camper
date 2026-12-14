@@ -30,6 +30,12 @@
           </div>
         </div>
         <p id="soc-time" class="reading-time">Esperando datos</p>
+        <details class="history-panel" id="soc-history">
+          <summary>Porcentaje a esta hora en días anteriores</summary>
+          <p class="history-note">Consulta las lecturas guardadas en Adafruit IO.</p>
+          <p id="history-status" class="history-status">Abre este apartado para cargar el historial.</p>
+          <ul id="history-list" class="history-list" hidden></ul>
+        </details>
       </section>
 
       <section class="summary-grid" aria-label="Resumen de la batería">
@@ -53,6 +59,12 @@
           <div class="metric-value"><strong id="power">—</strong><span>W</span></div>
           <small>Ciclos: <span id="cycles">—</span></small>
         </article>
+      </section>
+
+      <section class="card eta-card" aria-label="Tiempo estimado de carga o descarga">
+        <div class="section-heading"><span class="section-icon">◷</span><h2 id="eta-title">Tiempo estimado</h2></div>
+        <p id="eta-value" class="eta-value">Esperando datos</p>
+        <p id="eta-note" class="eta-note">La estimación aparecerá al recibir corriente y capacidad.</p>
       </section>
 
       <section class="card section-card">
