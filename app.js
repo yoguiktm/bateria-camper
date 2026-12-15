@@ -7,7 +7,7 @@ const errorBox = document.querySelector("#error");
 const refreshButton = document.querySelector("#refresh");
 let activeConfig = null;
 let refreshTimer = null;
-let historyLoadedFor = "";
+let historyLoading = false;
 
 function readForm() {
   return {
@@ -114,7 +114,7 @@ function renderBattery(data, createdAt) {
   if (!Number.isFinite(soc)) throw new Error("El porcentaje recibido no es un número.");
   const boundedSoc = Math.max(0, Math.min(100, soc));
   document.querySelector("#soc").textContent = Math.round(soc).toString();
-  document.querySelector("#gauge").style.setProperty("--soc", `${boundedSoc}%`);
+  document.querySelector("#gauge").style.setProperty("--sweep", `${boundedSoc * 2.7}deg`);
   setReading("voltage", data.voltage, 2, createdAt);
   setReading("current", data.current, 1, createdAt);
   setReading("capacity-remaining", data.capacity_remaining, 1, createdAt);
@@ -211,23 +211,26 @@ async function fetchHistoryDay(config, daysAgo, now) {
 }
 
 async function loadSocHistory() {
-  if (!activeConfig) return;
-  const key = `${activeConfig.username}/${activeConfig.feed}`;
-  if (historyLoadedFor === key) return;
-  historyLoadedFor = key;
+  if (!activeConfig || historyLoading) return;
+  historyLoading = true;
   const status = document.querySelector("#history-status");
   const list = document.querySelector("#history-list");
+  const button = document.querySelector("#history-refresh");
+  const originalLabel = button.textContent;
+  button.disabled = true;
+  button.textContent = "Actualizando…";
   status.textContent = "Buscando lecturas de los últimos 29 días…";
   list.hidden = true;
   list.replaceChildren();
   try {
+    const config = activeConfig;
     const now = new Date();
     const results = new Array(29);
     let next = 0;
     const workers = Array.from({ length: 4 }, async () => {
       while (next < 29) {
         const index = next++;
-        try { results[index] = await fetchHistoryDay(activeConfig, index + 1, now); }
+        try { results[index] = await fetchHistoryDay(config, index + 1, now); }
         catch { results[index] = null; }
       }
     });
@@ -248,14 +251,18 @@ async function loadSocHistory() {
     list.hidden = false;
     status.textContent = "Porcentaje más cercano a esta hora en cada día.";
   } catch (error) {
-    historyLoadedFor = "";
     status.textContent = error.message || "No se pudo cargar el historial.";
+  } finally {
+    historyLoading = false;
+    button.disabled = false;
+    button.textContent = originalLabel;
   }
 }
 
 document.querySelector("#soc-history").addEventListener("toggle", (event) => {
   if (event.currentTarget.open) loadSocHistory();
 });
+document.querySelector("#history-refresh").addEventListener("click", loadSocHistory);
 
 async function refreshReadings() {
   if (!activeConfig) return;
@@ -312,8 +319,14 @@ document.querySelector("#forget").addEventListener("click", () => {
   ["online-dot", "charge-dot", "discharge-dot", "heating-dot"].forEach((id) => {
     document.querySelector(`#${id}`).className = "state-dot off";
   });
-  document.querySelector("#gauge").style.setProperty("--soc", "0%");
+  document.querySelector("#gauge").style.setProperty("--sweep", "0deg");
   document.querySelector("#soc-time").textContent = "Esperando datos";
+  document.querySelector("#eta-title").textContent = "Tiempo estimado";
+  document.querySelector("#eta-value").textContent = "Esperando datos";
+  document.querySelector("#eta-note").textContent = "La estimación aparecerá al recibir corriente y capacidad.";
+  document.querySelector("#history-list").replaceChildren();
+  document.querySelector("#history-list").hidden = true;
+  document.querySelector("#history-status").textContent = "Abre este apartado para cargar el historial.";
   document.querySelector("#updated").textContent = "Los datos se actualizarán al conectar.";
   setStatus("Sin configurar", "idle");
   setError("");

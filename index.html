@@ -22,8 +22,11 @@
       </header>
 
       <section class="soc-panel card" aria-label="Carga de la batería">
-        <div class="gauge" id="gauge" style="--soc: 0%">
+        <div class="gauge" id="gauge" style="--sweep: 0deg">
+          <span class="gauge-endpoint gauge-zero">0</span>
+          <span class="gauge-endpoint gauge-full">100</span>
           <div class="gauge-inner">
+            <div class="gauge-water" aria-hidden="true"></div>
             <span class="gauge-caption">SOC</span>
             <div class="soc-value"><strong id="soc">—</strong><span>%</span></div>
             <span class="gauge-label">Carga restante</span>
@@ -33,6 +36,7 @@
         <details class="history-panel" id="soc-history">
           <summary>Porcentaje a esta hora en días anteriores</summary>
           <p class="history-note">Consulta las lecturas guardadas en Adafruit IO.</p>
+          <button id="history-refresh" class="history-refresh" type="button">Actualizar historial</button>
           <p id="history-status" class="history-status">Abre este apartado para cargar el historial.</p>
           <ul id="history-list" class="history-list" hidden></ul>
         </details>
